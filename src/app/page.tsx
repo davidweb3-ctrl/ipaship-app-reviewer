@@ -161,7 +161,7 @@ export default function AuditPage() {
   const [uploadedFileId, setUploadedFileId] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState('');
   const [isAutoAnalyzing, setIsAutoAnalyzing] = useState(false);
-  // AI Debugger audit logs state
+  // AI Debugger audit logs
   const [auditLogs, setAuditLogs] = useState<string[]>([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -172,11 +172,6 @@ export default function AuditPage() {
   // Track the fileId that has already been auto-triggered to prevent double-runs
   const autoTriggeredFileIdRef = useRef<string | null>(null);
   const reportSummary = useMemo(() => parseReportSummary(reportContent), [reportContent]);
-
-  // Helper to add audit logs for the debugger
-  const addAuditLog = useCallback((message: string) => {
-    setAuditLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${message}`]);
-  }, []);
 
   useEffect(() => {
     fetch('/api/visitor')
@@ -229,8 +224,6 @@ export default function AuditPage() {
     setReportContent('');
     setFilesScanned(0);
     setFileNames([]);
-    setAuditLogs([]); // Clear audit logs on new upload
-    addAuditLog(`Starting upload for file: ${picked.name} (${(picked.size / (1024 * 1024)).toFixed(2)} MB)`);
 
     const formData = new FormData();
     formData.append('file', picked);
@@ -270,19 +263,15 @@ export default function AuditPage() {
           }
           setUploadedFileId(data.fileId);
           setUploadProgress(100);
-          addAuditLog(`Upload complete. File ID: ${data.fileId}`);
         } catch (err: any) {
           setUploadError(err.message || 'Upload response invalid.');
-          addAuditLog(`Upload error: ${err.message || 'Upload response invalid.'}`);
         }
       } else {
         try {
           const data = JSON.parse(xhr.responseText);
           setUploadError(data.error || 'Upload failed.');
-          addAuditLog(`Upload failed: ${data.error || 'Upload failed.'}`);
         } catch {
           setUploadError('Upload failed.');
-          addAuditLog('Upload failed: Unknown error');
         }
       }
     });
@@ -290,12 +279,11 @@ export default function AuditPage() {
     xhr.addEventListener('error', () => {
       setIsUploading(false);
       setUploadError('Upload failed. Check your connection.');
-      addAuditLog('Upload failed: Network error');
     });
 
     xhr.open('POST', '/api/upload');
     xhr.send(formData);
-  }, [addAuditLog]);
+  }, []);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -306,16 +294,14 @@ export default function AuditPage() {
       const ext = droppedFile.name.split('.').pop()?.toLowerCase();
       if (ext !== 'ipa' && ext !== 'apk' && ext !== 'zip') {
         setErrorMessage('Please upload an .ipa, .apk, or .zip file');
-        addAuditLog(`Error: Invalid file type .${ext}`);
       } else if (droppedFile.size > 150 * 1024 * 1024) {
         setErrorMessage('File exceeds maximum size of 150MB');
-        addAuditLog('Error: File exceeds 150MB limit');
       } else {
         setErrorMessage('');
         startUpload(droppedFile);
       }
     }
-  }, [startUpload, addAuditLog]);
+  }, [startUpload]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0];
@@ -323,13 +309,11 @@ export default function AuditPage() {
       const ext = selected.name.split('.').pop()?.toLowerCase();
       if (ext !== 'ipa' && ext !== 'apk' && ext !== 'zip') {
         setErrorMessage('Please upload an .ipa, .apk, or .zip file');
-        addAuditLog(`Error: Invalid file type .${ext}`);
         e.target.value = '';
         return;
       }
       if (selected.size > 150 * 1024 * 1024) {
         setErrorMessage('File exceeds maximum size of 150MB');
-        addAuditLog('Error: File exceeds 150MB limit');
         e.target.value = '';
         return;
       }
@@ -366,7 +350,7 @@ export default function AuditPage() {
     setErrorMessage('');
     setFilesScanned(0);
     setFileNames([]);
-    addAuditLog(`Starting audit with provider: ${provider}, model: ${model}`);
+    setAuditLogs(prev => [...prev, `[phase] Starting audit analysis`]);
 
     try {
       let response: Response;
@@ -379,12 +363,11 @@ export default function AuditPage() {
         formData.append('provider', provider);
         formData.append('model', model);
         formData.append('context', context);
-        addAuditLog(`Using uploaded file ID: ${uploadedFileId}`);
         response = await fetch('/api/audit', { method: 'POST', body: formData });
       } else {
         // Fallback: upload + audit in one go
         setPhase('uploading');
-        addAuditLog('Uploading file for audit...');
+        setAuditLogs(prev => [...prev, `[phase] Uploading file for audit`]);
         const formData = new FormData();
         formData.append('file', file);
         formData.append('provider', provider);
@@ -392,6 +375,7 @@ export default function AuditPage() {
         formData.append('context', context);
         response = await fetch('/api/audit', { method: 'POST', body: formData });
         setPhase('analyzing');
+        setAuditLogs(prev => [...prev, `[phase] Analysis started`]);
       }
 
       if (!response.ok) {
@@ -400,7 +384,6 @@ export default function AuditPage() {
       }
       if (!response.body) throw new Error('No response body');
 
-      addAuditLog('Audit stream connected');
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -422,11 +405,13 @@ export default function AuditPage() {
               setFilesScanned(parsed.filesScanned);
               totalScannedTemp = parsed.filesScanned;
               setFileNames(parsed.fileNames || []);
-              addAuditLog(`Scanned ${parsed.filesScanned} files`);
+              setAuditLogs(prev => [...prev, `[meta] Scanned ${parsed.filesScanned} files`]);
             } else if (parsed.type === 'content') {
               accumulated += parsed.text;
               setReportContent(accumulated);
+              setAuditLogs(prev => [...prev, `[content] Received ${parsed.text.length} chars`]);
             } else if (parsed.type === 'error') {
+              setAuditLogs(prev => [...prev, `[error] ${parsed.message}`]);
               throw new Error(parsed.message);
             }
           } catch (e: any) {
@@ -436,7 +421,7 @@ export default function AuditPage() {
       }
 
       setPhase('complete');
-      addAuditLog(`Audit complete. Analyzed ${totalScannedTemp} files.`);
+      setAuditLogs(prev => [...prev, `[phase] Audit complete - ${accumulated.length} chars generated`]);
       fetch('/api/save-report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -447,7 +432,7 @@ export default function AuditPage() {
       console.error('Audit error:', err);
       setErrorMessage(err.message || 'An unexpected error occurred');
       setPhase('error');
-      addAuditLog(`Audit error: ${err.message || 'An unexpected error occurred'}`);
+      setAuditLogs(prev => [...prev, `[error] ${err.message || 'An unexpected error occurred'}`]);
     }
   };
 
@@ -713,6 +698,7 @@ export default function AuditPage() {
   const quickWins = reportSummary.quickWins.filter((item: string) => item.toLowerCase() !== 'none found').slice(0, 3);
 
   return (
+    <>
     <main className="min-h-[100dvh] w-full bg-background text-foreground selection:bg-primary/30 relative overflow-hidden font-sans">
       {/* No full-screen auth gate — sign-in is only triggered on audit button click */}
 
@@ -1528,14 +1514,13 @@ export default function AuditPage() {
 
     </main>
 
-      {/* AI Debugger */}
-      <AIDebugger
-        auditLogs={auditLogs}
-        auditState={{ phase, fileNames, filesScanned }}
-        onPromptAI={async (prompt, context) => {
-          // Placeholder for AI integration
-          return `# AI Debug Analysis\n\n**Prompt:** ${prompt}\n\n**Context:**\n- Current phase: ${context.state?.variables?.lastLog || 'N/A'}\n- Total logs: ${context.logs?.length || 0}\n- Breakpoints active: ${context.breakpoints?.filter((b: any) => b.enabled).length || 0}\n\n*Note: Full AI integration requires connecting to your AI provider API.*`;
-        }}
-      />
+    <AIDebugger
+      auditLogs={auditLogs}
+      auditState={{ phase, fileNames, filesScanned, reportLength: reportContent.length }}
+      onPromptAI={async (prompt, context) => {
+        return 'AI Debug Analysis for: ' + prompt;
+      }}
+    />
+    </>
   );
 }
